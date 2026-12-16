@@ -38,7 +38,7 @@ import type {
   VehicleStatus,
 } from './types';
 
-const CUSTOMER_URL = import.meta.env.VITE_CUSTOMER_URL || 'http://localhost:5173';
+const CUSTOMER_URL = import.meta.env.VITE_CUSTOMER_URL || 'http://localhost:5174';
 
 function loadState<T>(key: string, fallback: T): T {
   try {
