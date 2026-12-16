@@ -16,15 +16,17 @@ async function sbFetch<T>(tablePath: string, options: RequestInit = {}): Promise
     },
   });
   if (!res.ok) {
-    throw new Error(`Supabase error (${res.status})`);
+    const errText = await res.text();
+    throw new Error(`Supabase error (${res.status}): ${errText}`);
   }
   const text = await res.text();
   return (text ? JSON.parse(text) : null) as T;
 }
 
 export async function fetchActivePackagesFromDb(): Promise<Array<Partial<TourPackage> & { active?: boolean }>> {
+  // Matches queries.sql #6: SELECT * FROM tour_packages WHERE active = TRUE ORDER BY starting_price ASC
   const rows = await sbFetch<Array<Record<string, unknown>>>(
-    'tour_packages?select=*&active=eq.true'
+    'tour_packages?select=*&active=eq.true&order=starting_price.asc'
   );
   const mapped = (rows || []).map((r) => ({
     id: String(r.id || ''),
@@ -40,20 +42,13 @@ export async function fetchActivePackagesFromDb(): Promise<Array<Partial<TourPac
     active: Boolean(r.active),
   }));
 
-  // Show newly created packages (pkg-<timestamp>) first, newest on top
-  return mapped.sort((a, b) => {
-    const aTs = /^pkg-(\d+)$/.exec(a.id)?.[1];
-    const bTs = /^pkg-(\d+)$/.exec(b.id)?.[1];
-    if (aTs && bTs) return Number(bTs) - Number(aTs);
-    if (aTs) return -1;
-    if (bTs) return 1;
-    return a.startingPrice - b.startingPrice;
-  });
+  return mapped.sort((a, b) => a.startingPrice - b.startingPrice);
 }
 
 export async function fetchFleetFromDb(): Promise<Array<Partial<FleetVehicle>>> {
+  // Matches queries.sql #6: SELECT * FROM fleet_vehicles ORDER BY rate_per_km ASC
   const rows = await sbFetch<Array<Record<string, unknown>>>(
-    'fleet_vehicles?select=*&order=category.asc,name.asc'
+    'fleet_vehicles?select=*&order=rate_per_km.asc'
   );
   return (rows || []).map((r) => ({
     id: String(r.id || ''),
@@ -103,6 +98,8 @@ export async function insertEnquiryToDb(enquiry: SavedEnquiry): Promise<void> {
       estimated_fare: enquiry.estimatedFare ?? null,
       notes: enquiry.notes || '',
       status: 'New',
+      assigned_vehicle_id: null,
+      assigned_driver_id: null,
       assigned_chauffeur: 'Unassigned',
       assigned_chauffeur_phone: '',
       vehicle_reg: 'Pending',

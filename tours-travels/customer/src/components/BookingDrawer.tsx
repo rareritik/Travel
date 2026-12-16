@@ -8,6 +8,7 @@ interface BookingDrawerProps {
   initialDraft: BookingDraft | null;
   savedEnquiries: SavedEnquiry[];
   vehicles?: typeof FLEET_VEHICLES;
+  dbSyncError?: string | null;
   onClose: () => void;
   onSaveEnquiry: (enquiry: SavedEnquiry) => void;
   onDeleteEnquiry: (id: string) => void;
@@ -24,6 +25,7 @@ export function BookingDrawer({
   initialDraft,
   savedEnquiries,
   vehicles = FLEET_VEHICLES,
+  dbSyncError = null,
   onClose,
   onSaveEnquiry,
   onDeleteEnquiry,
@@ -277,6 +279,11 @@ export function BookingDrawer({
                     <span className="font-mono text-slate-900">{submittedEnquiry.phone}</span>{' '}
                     shortly.
                   </p>
+                  {dbSyncError && (
+                    <p className="mt-2 px-3 py-2 text-xs text-amber-900 bg-amber-100 border border-amber-300 rounded-md">
+                      Saved locally only — database sync failed: {dbSyncError}
+                    </p>
+                  )}
                 </div>
               </div>
 

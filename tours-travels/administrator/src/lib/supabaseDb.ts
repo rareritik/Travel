@@ -47,6 +47,8 @@ const fromEnquiry = (r: Record<string, unknown>): AdminEnquiry => ({
   estimatedFare: r.estimated_fare != null ? Number(r.estimated_fare) : undefined,
   notes: String(r.notes || ''),
   status: (r.status as AdminEnquiry['status']) || 'New',
+  assignedVehicleId: r.assigned_vehicle_id ? String(r.assigned_vehicle_id) : null,
+  assignedDriverId: r.assigned_driver_id ? String(r.assigned_driver_id) : null,
   assignedChauffeur: String(r.assigned_chauffeur || 'Unassigned'),
   assignedChauffeurPhone: String(r.assigned_chauffeur_phone || ''),
   vehicleReg: String(r.vehicle_reg || 'Pending'),
@@ -69,6 +71,8 @@ const toEnquiry = (c: Partial<AdminEnquiry>) => {
   if ('estimatedFare' in c) out.estimated_fare = c.estimatedFare ?? null;
   if ('notes' in c) out.notes = c.notes;
   if ('status' in c) out.status = c.status;
+  if ('assignedVehicleId' in c) out.assigned_vehicle_id = c.assignedVehicleId || null;
+  if ('assignedDriverId' in c) out.assigned_driver_id = c.assignedDriverId || null;
   if ('assignedChauffeur' in c) out.assigned_chauffeur = c.assignedChauffeur;
   if ('assignedChauffeurPhone' in c) out.assigned_chauffeur_phone = c.assignedChauffeurPhone;
   if ('vehicleReg' in c) out.vehicle_reg = c.vehicleReg;
@@ -99,25 +103,30 @@ const toDriver = (c: Partial<AdminDriver>) => {
   return out;
 };
 
-const fromFleet = (r: Record<string, unknown>): AdminVehicle => ({
-  id: String(r.id),
-  name: String(r.name),
-  category: (r.category as AdminVehicle['category']) || 'SUVs & MUVs',
-  regNumber: String(r.reg_number),
-  assignedDriverId: r.assigned_driver_id ? String(r.assigned_driver_id) : null,
-  seats: String(r.seats || ''),
-  luggage: String(r.luggage || ''),
-  idealFor: String(r.ideal_for || ''),
-  silhouetteType: (r.silhouette_type as AdminVehicle['silhouetteType']) || 'suv',
-  fuelType: String(r.fuel_type || 'Diesel'),
-  odometerKm: Number(r.odometer_km) || 0,
-  permitExpiry: String(r.permit_expiry || ''),
-  ratePerKm: Number(r.rate_per_km) || 0,
-  localPackage8Hr: Number(r.local_package_8hr) || 0,
-  localPackageLabel: String(r.local_package_label || 'Local 8 hr / 80 km'),
-  driverAllowancePerDay: Number(r.driver_allowance_per_day) || 0,
-  status: (r.status as AdminVehicle['status']) || 'Available',
-});
+const fromFleet = (r: Record<string, unknown>): AdminVehicle => {
+  const joinedDriver = r.driver as { name?: string; phone?: string } | null | undefined;
+  return {
+    id: String(r.id),
+    name: String(r.name),
+    category: (r.category as AdminVehicle['category']) || 'SUVs & MUVs',
+    regNumber: String(r.reg_number),
+    assignedDriverId: r.assigned_driver_id ? String(r.assigned_driver_id) : null,
+    assignedDriverName: joinedDriver?.name ? String(joinedDriver.name) : undefined,
+    assignedDriverPhone: joinedDriver?.phone ? String(joinedDriver.phone) : undefined,
+    seats: String(r.seats || ''),
+    luggage: String(r.luggage || ''),
+    idealFor: String(r.ideal_for || ''),
+    silhouetteType: (r.silhouette_type as AdminVehicle['silhouetteType']) || 'suv',
+    fuelType: String(r.fuel_type || 'Diesel'),
+    odometerKm: Number(r.odometer_km) || 0,
+    permitExpiry: String(r.permit_expiry || ''),
+    ratePerKm: Number(r.rate_per_km) || 0,
+    localPackage8Hr: Number(r.local_package_8hr) || 0,
+    localPackageLabel: String(r.local_package_label || 'Local 8 hr / 80 km'),
+    driverAllowancePerDay: Number(r.driver_allowance_per_day) || 0,
+    status: (r.status as AdminVehicle['status']) || 'Available',
+  };
+};
 
 const toFleet = (c: Partial<AdminVehicle>) => {
   const out: Record<string, unknown> = {};
@@ -235,6 +244,26 @@ export const db = {
     }),
   deleteEnquiry: async (id: string) =>
     sbFetch(`enquiries?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  // Matches queries.sql #3: Confirm Enquiry & Assign Car (auto-links Car + Driver FK)
+  confirmEnquiryWithCar: async (
+    enquiryId: string,
+    car: Pick<AdminVehicle, 'id' | 'regNumber' | 'name' | 'assignedDriverId'>,
+    driver?: Pick<AdminDriver, 'id' | 'name' | 'phone'> | null
+  ) =>
+    sbFetch(`enquiries?id=eq.${encodeURIComponent(enquiryId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(
+        toEnquiry({
+          status: 'Confirmed',
+          assignedVehicleId: car.id,
+          vehicleReg: car.regNumber,
+          vehicleName: car.name,
+          assignedDriverId: driver?.id ?? car.assignedDriverId ?? null,
+          assignedChauffeur: driver?.name || 'Unassigned',
+          assignedChauffeurPhone: driver?.phone || '',
+        })
+      ),
+    }),
 
   // Drivers
   listDrivers: async () =>
@@ -251,13 +280,18 @@ export const db = {
   deleteDriver: async (id: string) =>
     sbFetch(`drivers?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  // Fleet
+  // Fleet (Matches queries.sql #1 & #2: LEFT JOIN drivers on assigned_driver_id)
   listFleet: async () =>
     (
       await sbFetch<Array<Record<string, unknown>>>(
-        'fleet_vehicles?select=*&order=category.asc,name.asc'
+        'fleet_vehicles?select=*,driver:drivers(name,phone)&order=category.asc,name.asc'
       )
     ).map(fromFleet),
+  assignDriverToVehicle: async (vehicleId: string, driverId: string | null) =>
+    sbFetch(`fleet_vehicles?id=eq.${encodeURIComponent(vehicleId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ assigned_driver_id: driverId || null }),
+    }),
   createVehicle: async (item: AdminVehicle) =>
     sbFetch('fleet_vehicles', { method: 'POST', body: JSON.stringify(toFleet(item)) }),
   updateVehicle: async (id: string, patch: Partial<AdminVehicle>) =>

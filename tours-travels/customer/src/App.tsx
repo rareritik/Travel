@@ -94,6 +94,7 @@ export function App() {
   const [ctMessage, setCtMessage] = useState('');
   const [ctError, setCtError] = useState('');
   const [ctReference, setCtReference] = useState<string | null>(null);
+  const [dbSyncError, setDbSyncError] = useState<string | null>(null);
 
   useEffect(() => {
     try {
@@ -208,7 +209,9 @@ export function App() {
           setLiveFleet(mapped);
         }
       } catch {
-        // Fallback to static defaults if Supabase is unreachable
+        // Fallback to static defaults if Supabase is unreachable or lacks permissions
+        setLivePackages((prev) => (prev.length === 0 ? TOUR_PACKAGES : prev));
+        setLiveFleet((prev) => (prev.length === 0 ? FLEET_VEHICLES : prev));
       }
     };
     void syncCatalog();
@@ -276,8 +279,13 @@ export function App() {
   const handleSaveEnquiry = (enquiry: SavedEnquiry) => {
     setSavedEnquiries((prev) => [enquiry, ...prev]);
     if (isSupabaseConfigured) {
-      void insertEnquiryToDb(enquiry).catch(() => {
-        // Keep local copy even if network is offline
+      setDbSyncError(null);
+      void insertEnquiryToDb(enquiry).catch((err) => {
+        setDbSyncError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to sync enquiry to Supabase database.'
+        );
       });
     }
   };
@@ -906,6 +914,11 @@ export function App() {
                     >
                       Send Another Inquiry
                     </button>
+                    {dbSyncError && (
+                      <p className="px-3 py-2 text-xs text-amber-900 bg-amber-100 border border-amber-300 rounded-md">
+                        Saved locally only — database sync failed: {dbSyncError}
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <form onSubmit={handleContactSubmit} className="mt-6 space-y-4" noValidate>
@@ -1170,6 +1183,7 @@ export function App() {
             initialDraft={bookingDraft}
             savedEnquiries={savedEnquiries}
             vehicles={liveFleet}
+            dbSyncError={dbSyncError}
             onClose={() => setDrawerOpen(false)}
             onSaveEnquiry={handleSaveEnquiry}
             onDeleteEnquiry={(id) =>

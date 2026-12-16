@@ -154,3 +154,6 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
   tour_packages,
   dispatch_settings
 TO anon, authenticated, service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
+
+NOTIFY pgrst, 'reload schema';

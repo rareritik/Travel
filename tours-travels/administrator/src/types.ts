@@ -31,6 +31,8 @@ export interface AdminEnquiry {
   estimatedFare?: number;
   notes: string;
   status: EnquiryStatus;
+  assignedVehicleId?: string | null;
+  assignedDriverId?: string | null;
   assignedChauffeur: string;
   assignedChauffeurPhone: string;
   vehicleReg: string;
@@ -53,6 +55,8 @@ export interface AdminVehicle {
   category: 'Sedans' | 'SUVs & MUVs' | 'Tempo Travellers' | 'Coaches';
   regNumber: string;
   assignedDriverId: string | null;
+  assignedDriverName?: string;
+  assignedDriverPhone?: string;
   seats: string;
   luggage: string;
   idealFor: string;

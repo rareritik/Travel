@@ -193,6 +193,7 @@ export function App() {
   const [settingsSaved, setSettingsSaved] = useState(false);
   const [syncOnline, setSyncOnline] = useState<boolean>(false);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
 
   // Reports filter state (Daily + Monthly)
   const [reportDate, setReportDate] = useState(() => new Date().toISOString().split('T')[0]);
@@ -257,20 +258,35 @@ export function App() {
 
   const patchTimersRef = useRef<Record<string, number>>({});
 
-  const queuePatch = useCallback((key: string, fn: () => Promise<unknown>, immediate = false) => {
-    if (!isSupabaseConfigured) return;
-    if (patchTimersRef.current[key]) {
-      window.clearTimeout(patchTimersRef.current[key]);
-    }
-    if (immediate) {
-      void fn().catch(() => {});
-      return;
-    }
-    patchTimersRef.current[key] = window.setTimeout(() => {
-      delete patchTimersRef.current[key];
-      void fn().catch(() => {});
-    }, 250);
+  const handleDbWriteError = useCallback((err: unknown) => {
+    setSyncOnline(false);
+    setSyncError(err instanceof Error ? err.message : 'Supabase write failed');
   }, []);
+
+  const queuePatch = useCallback(
+    (key: string, fn: () => Promise<unknown>, immediate = false) => {
+      if (!isSupabaseConfigured) return;
+      if (patchTimersRef.current[key]) {
+        window.clearTimeout(patchTimersRef.current[key]);
+      }
+      const run = () =>
+        void fn()
+          .then(() => {
+            setSyncOnline(true);
+            setSyncError(null);
+          })
+          .catch(handleDbWriteError);
+      if (immediate) {
+        run();
+        return;
+      }
+      patchTimersRef.current[key] = window.setTimeout(() => {
+        delete patchTimersRef.current[key];
+        run();
+      }, 250);
+    },
+    [handleDbWriteError]
+  );
 
   const syncAllFromServer = useCallback(async () => {
     if (!isSupabaseConfigured) return;
@@ -307,8 +323,10 @@ export function App() {
       setPackages(pkgData);
       if (setData && setData.dispatchPhone) setSettings(setData);
       setSyncOnline(true);
-    } catch {
+      setSyncError(null);
+    } catch (err) {
       setSyncOnline(false);
+      setSyncError(err instanceof Error ? err.message : 'Unable to reach Supabase');
     } finally {
       setIsSyncing(false);
     }
@@ -316,6 +334,20 @@ export function App() {
 
   useEffect(() => {
     void syncAllFromServer();
+    if (!isSupabaseConfigured) return;
+    const intervalId = window.setInterval(() => {
+      if (!document.hidden) void syncAllFromServer();
+    }, 4000);
+    const onVisible = () => {
+      if (!document.hidden) void syncAllFromServer();
+    };
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [syncAllFromServer]);
 
   useEffect(() => {
@@ -360,49 +392,53 @@ export function App() {
     };
   }, [enquiries, fleet, drivers, tripLogs]);
 
-  // Driver Daily & Monthly Report
+  // Driver Daily & Monthly Report (Matches queries.sql #4: ORDER BY km_in_month DESC)
   const driverReport = useMemo(() => {
-    return drivers.map((drv) => {
-      const assignedCar = fleet.find((v) => v.assignedDriverId === drv.id);
-      const drvLogs = tripLogs.filter(
-        (t) =>
-          t.driverId === drv.id ||
-          t.driverName.trim().toLowerCase() === drv.name.trim().toLowerCase()
-      );
-      const dayLogs = drvLogs.filter((t) => t.departureDate === reportDate);
-      const monthLogs = drvLogs.filter((t) => t.departureDate.startsWith(reportMonth));
-      const dayKm = dayLogs.reduce((acc, t) => acc + Math.max(0, t.endKm - t.startKm), 0);
-      const monthKm = monthLogs.reduce((acc, t) => acc + Math.max(0, t.endKm - t.startKm), 0);
-      return {
-        driver: drv,
-        assignedCarReg: assignedCar ? assignedCar.regNumber : 'Unassigned',
-        dayTrips: dayLogs.length,
-        dayKm,
-        monthTrips: monthLogs.length,
-        monthKm,
-      };
-    });
+    return drivers
+      .map((drv) => {
+        const assignedCar = fleet.find((v) => v.assignedDriverId === drv.id);
+        const drvLogs = tripLogs.filter(
+          (t) =>
+            t.driverId === drv.id ||
+            t.driverName.trim().toLowerCase() === drv.name.trim().toLowerCase()
+        );
+        const dayLogs = drvLogs.filter((t) => t.departureDate === reportDate);
+        const monthLogs = drvLogs.filter((t) => t.departureDate.startsWith(reportMonth));
+        const dayKm = dayLogs.reduce((acc, t) => acc + Math.max(0, t.endKm - t.startKm), 0);
+        const monthKm = monthLogs.reduce((acc, t) => acc + Math.max(0, t.endKm - t.startKm), 0);
+        return {
+          driver: drv,
+          assignedCarReg: assignedCar ? assignedCar.regNumber : 'Unassigned',
+          dayTrips: dayLogs.length,
+          dayKm,
+          monthTrips: monthLogs.length,
+          monthKm,
+        };
+      })
+      .sort((a, b) => b.monthKm - a.monthKm);
   }, [drivers, fleet, tripLogs, reportDate, reportMonth]);
 
-  // Car Monthly Running Report
+  // Car Monthly Running Report (Matches queries.sql #5: ORDER BY total_km_driven DESC)
   const carMonthlyReport = useMemo(() => {
-    return fleet.map((car) => {
-      const monthLogs = tripLogs.filter(
-        (t) =>
-          t.departureDate.startsWith(reportMonth) &&
-          (t.vehicleId === car.id || t.vehicleReg === car.regNumber)
-      );
-      const monthKm = monthLogs.reduce((acc, t) => acc + Math.max(0, t.endKm - t.startKm), 0);
-      const monthBilling = monthLogs.reduce((acc, t) => acc + t.totalBillAmount, 0);
-      const assignedDrv = car.assignedDriverId ? driverById.get(car.assignedDriverId) : null;
-      return {
-        car,
-        driverName: assignedDrv ? assignedDrv.name : 'Unassigned',
-        trips: monthLogs.length,
-        km: monthKm,
-        billing: monthBilling,
-      };
-    });
+    return fleet
+      .map((car) => {
+        const monthLogs = tripLogs.filter(
+          (t) =>
+            t.departureDate.startsWith(reportMonth) &&
+            (t.vehicleId === car.id || t.vehicleReg === car.regNumber)
+        );
+        const monthKm = monthLogs.reduce((acc, t) => acc + Math.max(0, t.endKm - t.startKm), 0);
+        const monthBilling = monthLogs.reduce((acc, t) => acc + t.totalBillAmount, 0);
+        const assignedDrv = car.assignedDriverId ? driverById.get(car.assignedDriverId) : null;
+        return {
+          car,
+          driverName: assignedDrv ? assignedDrv.name : car.assignedDriverName || 'Unassigned',
+          trips: monthLogs.length,
+          km: monthKm,
+          billing: monthBilling,
+        };
+      })
+      .sort((a, b) => b.km - a.km);
   }, [fleet, tripLogs, reportMonth, driverById]);
 
   const filteredEnquiries = useMemo(() => {
@@ -427,27 +463,36 @@ export function App() {
     queuePatch(`enq-${id}`, () => db.updateEnquiry(id, patch), immediate);
   };
 
-  // Assigning a Car automatically links its registered Driver + Driver Phone!
+  // Assigning a Car confirms & links Car FK + registered Driver FK (Matches queries.sql #3)
   const handleAssignCarToEnquiry = (enquiryId: string, regNumber: string) => {
     const car = fleet.find((v) => v.regNumber === regNumber);
     if (!car) {
       handleUpdateEnquiry(enquiryId, {
+        assignedVehicleId: null,
+        assignedDriverId: null,
         vehicleReg: regNumber || 'Pending',
+        assignedChauffeur: 'Unassigned',
+        assignedChauffeurPhone: '',
       });
       return;
     }
     const drv = car.assignedDriverId ? driverById.get(car.assignedDriverId) : null;
+    const driverName = drv ? drv.name : car.assignedDriverName || 'Unassigned';
+    const driverPhone = drv ? drv.phone : car.assignedDriverPhone || '';
     handleUpdateEnquiry(enquiryId, {
+      status: 'Confirmed',
+      assignedVehicleId: car.id,
       vehicleReg: car.regNumber,
       vehicleName: car.name,
-      assignedChauffeur: drv ? drv.name : 'Unassigned',
-      assignedChauffeurPhone: drv ? drv.phone : '',
+      assignedDriverId: drv ? drv.id : car.assignedDriverId,
+      assignedChauffeur: driverName,
+      assignedChauffeurPhone: driverPhone,
     });
   };
 
   const handleDeleteEnquiry = (id: string) => {
     setEnquiries((prev) => prev.filter((e) => e.id !== id));
-    if (isSupabaseConfigured) void db.deleteEnquiry(id).catch(() => {});
+    if (isSupabaseConfigured) void db.deleteEnquiry(id).catch(handleDbWriteError);
   };
 
   const handleCopyDispatch = async (item: AdminEnquiry) => {
@@ -486,12 +531,14 @@ export function App() {
       passengers: 4,
       notes: 'Logged manually by Dispatch Desk',
       status: 'New',
+      assignedVehicleId: car ? car.id : null,
+      assignedDriverId: drv ? drv.id : null,
       assignedChauffeur: drv ? drv.name : 'Unassigned',
       assignedChauffeurPhone: drv ? drv.phone : '',
       vehicleReg: car ? car.regNumber : 'Pending',
     };
     setEnquiries((prev) => [created, ...prev]);
-    if (isSupabaseConfigured) void db.createEnquiry(created).catch(() => {});
+    if (isSupabaseConfigured) void db.createEnquiry(created).catch(handleDbWriteError);
     setNewName('');
     setNewPhone('');
     setShowAddForm(false);
@@ -525,7 +572,7 @@ export function App() {
       remarks: logRemarks.trim(),
     };
     setTripLogs((prev) => [created, ...prev]);
-    if (isSupabaseConfigured) void db.createTripLog(created).catch(() => {});
+    if (isSupabaseConfigured) void db.createTripLog(created).catch(handleDbWriteError);
     setLogRef('');
     setLogRemarks('');
     setShowAddTripLog(false);
@@ -539,7 +586,7 @@ export function App() {
 
   const handleDeleteTripLog = (id: string) => {
     setTripLogs((prev) => prev.filter((t) => t.id !== id));
-    if (isSupabaseConfigured) void db.deleteTripLog(id).catch(() => {});
+    if (isSupabaseConfigured) void db.deleteTripLog(id).catch(handleDbWriteError);
   };
 
   // Driver Handlers
@@ -557,7 +604,7 @@ export function App() {
       status: 'Available',
     };
     setDrivers((prev) => [created, ...prev]);
-    if (isSupabaseConfigured) void db.createDriver(created).catch(() => {});
+    if (isSupabaseConfigured) void db.createDriver(created).catch(handleDbWriteError);
     setDrvName('');
     setDrvPhone('');
     setDrvLicense('');
@@ -577,7 +624,7 @@ export function App() {
     setFleet((prev) =>
       prev.map((c) => (c.assignedDriverId === id ? { ...c, assignedDriverId: null } : c))
     );
-    if (isSupabaseConfigured) void db.deleteDriver(id).catch(() => {});
+    if (isSupabaseConfigured) void db.deleteDriver(id).catch(handleDbWriteError);
   };
 
   // Fleet Handlers
@@ -610,7 +657,7 @@ export function App() {
       status: 'Available',
     };
     setFleet((prev) => [created, ...prev]);
-    if (isSupabaseConfigured) void db.createVehicle(created).catch(() => {});
+    if (isSupabaseConfigured) void db.createVehicle(created).catch(handleDbWriteError);
     setCarName('');
     setCarReg('');
     setCarDriverId('');
@@ -625,7 +672,7 @@ export function App() {
 
   const handleDeleteVehicle = (id: string) => {
     setFleet((prev) => prev.filter((v) => v.id !== id));
-    if (isSupabaseConfigured) void db.deleteVehicle(id).catch(() => {});
+    if (isSupabaseConfigured) void db.deleteVehicle(id).catch(handleDbWriteError);
   };
 
   // Package Handlers
@@ -652,7 +699,7 @@ export function App() {
       active: false,
     };
     setPackages((prev) => [created, ...prev]);
-    if (isSupabaseConfigured) void db.createPackage(created).catch(() => {});
+    if (isSupabaseConfigured) void db.createPackage(created).catch(handleDbWriteError);
     setPkgTitle('');
     setPkgRegion('');
     setPkgSummary('');
@@ -668,7 +715,7 @@ export function App() {
 
   const handleDeletePackage = (id: string) => {
     setPackages((prev) => prev.filter((p) => p.id !== id));
-    if (isSupabaseConfigured) void db.deletePackage(id).catch(() => {});
+    if (isSupabaseConfigured) void db.deletePackage(id).catch(handleDbWriteError);
   };
 
   const handleSaveSettings = (e: FormEvent) => {
@@ -688,7 +735,7 @@ export function App() {
       tourPackageDays: Number(settings.tourPackageDays) || 3,
     };
     setSettings(normalized);
-    if (isSupabaseConfigured) void db.saveSettings(normalized).catch(() => {});
+    if (isSupabaseConfigured) void db.saveSettings(normalized).catch(handleDbWriteError);
     setSettingsSaved(true);
     setTimeout(() => setSettingsSaved(false), 2000);
   };
@@ -800,6 +847,23 @@ export function App() {
         </header>
 
         <main className="flex-1 p-6 space-y-6 max-w-[1360px] w-full mx-auto">
+          {syncError && (
+            <div
+              role="alert"
+              className="px-4 py-3 text-xs text-amber-950 bg-amber-50 border border-amber-300 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+            >
+              <div>
+                <span className="font-semibold">Supabase DB Sync Error:</span> {syncError}
+              </div>
+              <button
+                type="button"
+                onClick={() => void syncAllFromServer()}
+                className="px-3 py-1.5 text-xs font-semibold text-amber-950 bg-amber-200 hover:bg-amber-300 rounded-lg shrink-0 cursor-pointer"
+              >
+                Retry Sync
+              </button>
+            </div>
+          )}
           {/* OVERVIEW TAB */}
           {activeTab === 'overview' && (
             <>
