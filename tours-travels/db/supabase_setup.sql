@@ -144,3 +144,13 @@ ALTER TABLE enquiries DISABLE ROW LEVEL SECURITY;
 ALTER TABLE car_trip_logs DISABLE ROW LEVEL SECURITY;
 ALTER TABLE tour_packages DISABLE ROW LEVEL SECURITY;
 ALTER TABLE dispatch_settings DISABLE ROW LEVEL SECURITY;
+
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+  drivers,
+  fleet_vehicles,
+  enquiries,
+  car_trip_logs,
+  tour_packages,
+  dispatch_settings
+TO anon, authenticated, service_role;

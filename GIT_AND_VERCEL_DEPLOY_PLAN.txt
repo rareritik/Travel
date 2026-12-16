@@ -50,8 +50,8 @@ Add in `surya-travels/.gitignore`:
 - Build Command : npm run build
 - Output Dir    : dist
 - Env Variables :
-    VITE_SUPABASE_URL=https://nyxuypqydklkqbnqhqve.supabase.co
-    VITE_SUPABASE_KEY=sb_publishable_IeDOfwmHPfqIiGWJfsvPkw_Yu75rePD
+    VITE_SUPABASE_URL=https://lepmlaopwyxyatgauesr.supabase.co
+    VITE_SUPABASE_KEY=sb_publishable_qZastIeJNFAJRsNbMPFDog_1JmDC1rY
 
 [B] VERCEL PROJECT 2 — ADMIN CONSOLE
 - Platform      : vercel.com -> Add New Project -> Select Same GitHub Repo
@@ -60,12 +60,13 @@ Add in `surya-travels/.gitignore`:
 - Build Command : npm run build
 - Output Dir    : dist
 - Env Variables :
-    VITE_SUPABASE_URL=https://nyxuypqydklkqbnqhqve.supabase.co
-    VITE_SUPABASE_KEY=sb_publishable_IeDOfwmHPfqIiGWJfsvPkw_Yu75rePD
+    VITE_SUPABASE_URL=https://lepmlaopwyxyatgauesr.supabase.co
+    VITE_SUPABASE_KEY=sb_publishable_qZastIeJNFAJRsNbMPFDog_1JmDC1rY
     VITE_CUSTOMER_URL=https://tours-travels.vercel.app
 
 [C] IMPORTANT SUPABASE CHECK
 - Since both apps connect directly using `VITE_SUPABASE_KEY` (`sb_publishable_...`),
-  make sure RLS is disabled (run `surya-travels/db/supabase_setup.sql` in
-  Supabase -> SQL Editor) or add RLS policies for `anon` role.
+  make sure RLS is disabled and `anon` role privileges are granted (run
+  `tours-travels/db/supabase_setup.sql` and optionally `tours-travels/db/data.sql`
+  in Supabase -> SQL Editor). Never expose `sb_secret_...` in frontend `.env` files.
 ================================================================================
