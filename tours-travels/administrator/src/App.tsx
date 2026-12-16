@@ -323,7 +323,18 @@ export function App() {
       setPackages(pkgData);
       if (setData && setData.dispatchPhone) setSettings(setData);
       setSyncOnline(true);
-      setSyncError(null);
+      const allEmpty =
+        enqData.length === 0 &&
+        drvData.length === 0 &&
+        fltData.length === 0 &&
+        logData.length === 0 &&
+        pkgData.length === 0 &&
+        !setData;
+      setSyncError(
+        allEmpty
+          ? 'Connected to Supabase (200 OK), but 0 rows returned. Row-Level Security (RLS) is likely enabled without an anon policy — run lines 141–158 of tours-travels/db/supabase_setup.sql in Supabase SQL Editor.'
+          : null
+      );
     } catch (err) {
       setSyncOnline(false);
       setSyncError(err instanceof Error ? err.message : 'Unable to reach Supabase');

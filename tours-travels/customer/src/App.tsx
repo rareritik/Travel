@@ -123,7 +123,9 @@ export function App() {
           );
         }
         const pkgHash = JSON.stringify(remotePkgs);
-        if (pkgHash !== lastPkgHash) {
+        if (remotePkgs.length === 0) {
+          setLivePackages((prev) => (prev.length === 0 ? TOUR_PACKAGES : prev));
+        } else if (pkgHash !== lastPkgHash) {
           lastPkgHash = pkgHash;
           const merged = remotePkgs
             .filter((p) => p.active !== false)
@@ -183,7 +185,9 @@ export function App() {
         }
 
         const fleetHash = JSON.stringify(remoteFleet);
-        if (fleetHash !== lastFleetHash) {
+        if (remoteFleet.length === 0) {
+          setLiveFleet((prev) => (prev.length === 0 ? FLEET_VEHICLES : prev));
+        } else if (fleetHash !== lastFleetHash) {
           lastFleetHash = fleetHash;
           const mapped: FleetVehicle[] = remoteFleet.map((v) => {
             const base = FLEET_VEHICLES.find((f) => f.id === v.id);
